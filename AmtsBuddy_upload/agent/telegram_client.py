@@ -71,3 +71,22 @@ def download_file(file_id):
     r.raise_for_status()
     name = info["file_path"].split("/")[-1]
     return name, r.content
+
+
+_me = {}
+
+
+def bot_username():
+    if "username" not in _me:
+        _me.update(_call("getMe", json={}))
+    return _me.get("username", "")
+
+
+def find_start_code(code):
+    """Look through pending updates (without confirming them) for '/start <code>'. Returns (chat_id, first_name)."""
+    updates = _call("getUpdates", timeout=20, json={"timeout": 0, "allowed_updates": ["message"]})
+    for upd in reversed(updates):
+        msg = upd.get("message") or {}
+        if (msg.get("text") or "").strip() == f"/start {code}":
+            return str(msg["chat"]["id"]), msg.get("from", {}).get("first_name", "")
+    return None, None

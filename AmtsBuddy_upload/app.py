@@ -36,6 +36,27 @@ def gmail_login():
 def gmail_is_own_session():
     return bool(st.session_state.get("gmail_addr"))
 
+
+def tg_session_chat():
+    """Telegram chat linked on the website in this browser tab (online version)."""
+    return st.session_state.get("tg_chat")
+
+
+def tg_ok():
+    """Can we send Telegram messages for this visitor?"""
+    if not tg.enabled():
+        return False
+    if tg_session_chat():
+        return True
+    return bool(tg.chat_id()) and not config.APP_PASSWORD  # owner's chat only on the private laptop version
+
+
+def my_cases(cases):
+    if gmail_is_own_session():
+        me = st.session_state["gmail_addr"].lower()
+        return [c for c in cases if c.get("owner") == me]
+    return cases
+
 # ---------------------------------------------------------------- password gate
 if config.APP_PASSWORD and not st.session_state.get("logged_in"):
     st.title("📬 AmtsBuddy")
@@ -159,11 +180,11 @@ def render_case(case, expanded_tools=True):
                 st.success(f"Saved in Gmail ({folder}). Review it and press Send yourself.")
             except Exception as e:
                 st.error(f"Gmail failed: {e}")
-        if b2.button("📲 Send to Telegram", key=f"tgd_{cid}", disabled=not tg.enabled()):
+        if b2.button("📲 Send to Telegram", key=f"tgd_{cid}", disabled=not tg_ok()):
             a["reply_to"], a["reply_subject_de"], a["reply_draft_de"] = to, subj, body
             save_case(case)
             try:
-                pipeline.send_reply_draft(case)
+                pipeline.send_reply_draft(case, to=tg_session_chat())
                 st.success("Sent to your Telegram.")
             except Exception as e:
                 st.error(str(e))
@@ -205,9 +226,9 @@ def render_case(case, expanded_tools=True):
         if case.get("ics_path") and Path(case["ics_path"]).exists():
             b1.download_button("📅 Calendar (.ics)", Path(case["ics_path"]).read_bytes(),
                                file_name=Path(case["ics_path"]).name, mime="text/calendar", key=f"ics_{cid}")
-        if b2.button("📲 Send summary to Telegram", key=f"tgs_{cid}", disabled=not tg.enabled()):
+        if b2.button("📲 Send summary to Telegram", key=f"tgs_{cid}", disabled=not tg_ok()):
             try:
-                pipeline.notify_new_case(case)
+                pipeline.notify_new_case(case, to=tg_session_chat())
                 st.success("Sent.")
             except Exception as e:
                 st.error(str(e))
@@ -256,10 +277,18 @@ def page_inbox():
             try:
                 addr, pw = gmail_login()
                 n = jobs.check_gmail(log=st.write, address=addr, password=pw, days=days, recheck=recheck,
-                                     language=get_profile().get("language"), notify=not gmail_is_own_session())
+                                     language=get_profile().get("language"), notify=tg_ok(),
+                                     notify_to=tg_session_chat())
                 status.update(label=f"Gmail checked – {n} new letter(s)", state="complete")
             except Exception as e:
                 status.update(label=f"Gmail failed: {e}", state="error")
+    if tg_ok():
+        if c1.button("📲 Send my deadlines to Telegram", use_container_width=True):
+            try:
+                tg.send_message(pipeline.deadlines_overview_html(my_cases(get_cases())), to=tg_session_chat())
+                st.toast("Sent to Telegram ✅")
+            except Exception as e:
+                st.error(str(e))
     if gmail_login() is None:
         c2.caption("Gmail is not connected yet – connect it under ⚙️ Settings.")
     else:
@@ -301,7 +330,7 @@ def page_new():
             try:
                 case = pipeline.process_letter(file_list, text=text, source_type="upload", source_detail="website",
                                                force=True, language=lang, log=st.write,
-                                               notify=not gmail_is_own_session(),
+                                               notify=tg_ok(), notify_to=tg_session_chat(),
                                                owner=st.session_state.get("gmail_addr", "").lower())
                 st.session_state["last_case"] = case["id"]
                 status.update(label="Done!", state="complete", expanded=False)
@@ -405,8 +434,12 @@ def page_settings():
         (login[0] + (" (connected in this browser tab)" if gmail_is_own_session() else " (from .env)"))
         if login else "not connected – use the box below")
     row("Telegram bot", tg.enabled(), "token set" if tg.enabled() else "set TELEGRAM_BOT_TOKEN")
-    row("Telegram chat", bool(tg.chat_id()),
-        f"chat {tg.chat_id()}" if tg.chat_id() else "start `python worker.py`, then send /start to your bot")
+    if config.APP_PASSWORD:
+        row("Telegram chat", bool(tg_session_chat()),
+            "connected in this browser tab" if tg_session_chat() else "not connected – use the box below")
+    else:
+        row("Telegram chat", bool(tg.chat_id()),
+            f"chat {tg.chat_id()}" if tg.chat_id() else "start `python worker.py`, then send /start to your bot")
 
     if st.button("🧠 Test AI connection", disabled=not ai_ok):
         with st.spinner("Asking the AI…"):
@@ -416,13 +449,13 @@ def page_settings():
                 st.error(str(e))
 
     c1, c2, c3 = st.columns(3)
-    if c1.button("📲 Send test message", disabled=not (tg.enabled() and tg.chat_id())):
+    if c1.button("📲 Send test message", disabled=not tg_ok()):
         try:
-            tg.send_message("👋 Test from AmtsBuddy – notifications work!")
+            tg.send_message("👋 Test from AmtsBuddy – notifications work!", to=tg_session_chat())
             st.success("Sent.")
         except Exception as e:
             st.error(str(e))
-    if c2.button("⏰ Send due reminders now", disabled=not tg.enabled()):
+    if c2.button("⏰ Send due reminders now", disabled=not (tg.enabled() and tg.chat_id()) or bool(config.APP_PASSWORD)):
         st.write(f"{jobs.check_reminders(log=st.write)} reminder(s) sent.")
     if c3.button("📧 Test Gmail login", disabled=login is None):
         try:
@@ -430,6 +463,35 @@ def page_settings():
             st.success(f"Gmail works ({login[0]}).")
         except Exception as e:
             st.error(f"Gmail failed: {e}")
+
+    if config.APP_PASSWORD and tg.enabled():
+        st.markdown("#### 📲 Connect your Telegram")
+        if tg_session_chat():
+            st.success("Telegram connected – new letters, calendar files and reply drafts are sent to your chat "
+                       "(only while this browser tab is open; nothing is saved).")
+            if st.button("Disconnect Telegram"):
+                st.session_state.pop("tg_chat", None)
+                st.rerun()
+        else:
+            import secrets as _secrets
+            code = st.session_state.setdefault("tg_code", _secrets.token_hex(4))
+            try:
+                link = f"https://t.me/{tg.bot_username()}?start={code}"
+                st.markdown(f"1. **[Open the AmtsBuddy bot in Telegram]({link})** and press **Start**  \n"
+                            "2. Come back here and click the button below.")
+                if st.button("✅ I pressed Start"):
+                    chat, name = tg.find_start_code(code)
+                    if chat:
+                        st.session_state["tg_chat"] = chat
+                        tg.send_message(f"✅ Connected{(', ' + tg.esc(name)) if name else ''}! "
+                                        "AmtsBuddy will send your letters here.", to=chat)
+                        st.rerun()
+                    else:
+                        st.warning("Didn't see your Start yet – open the link, press Start, wait 5 seconds and try again.")
+            except Exception as e:
+                st.error(f"Telegram problem: {e}")
+            st.caption("Note: the online version can't send automatic reminders while nobody has the site open – "
+                       "use “📲 Send my deadlines to Telegram” in the Inbox.")
 
     st.markdown("#### 📧 Connect your Gmail")
     if gmail_is_own_session():

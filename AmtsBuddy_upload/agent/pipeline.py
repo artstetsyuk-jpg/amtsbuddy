@@ -14,7 +14,7 @@ def _safe_name(name):
 
 
 def process_letter(files, text="", source_type="upload", source_detail="", force=True, language=None, log=print,
-                   notify=True, owner=""):
+                   notify=True, owner="", notify_to=None):
     """
     files: list of (filename, bytes) – PDFs or photos of the letter (+ attached forms)
     text:  optional email body / pasted text
@@ -78,10 +78,10 @@ def process_letter(files, text="", source_type="upload", source_detail="", force
                     log(f"Form filling failed: {e}")
 
     save_case(case)
-    if notify and tg.enabled() and tg.chat_id():
+    if notify and tg.enabled() and (notify_to or tg.chat_id()):
         log("📲 Notifying you on Telegram…")
         try:
-            notify_new_case(case)
+            notify_new_case(case, to=notify_to)
         except Exception as e:
             log(f"Telegram failed: {e}")
     log("✅ Done.")
@@ -138,21 +138,49 @@ def case_summary_html(case):
     return "\n".join(lines)
 
 
-def notify_new_case(case):
-    if not (tg.enabled() and tg.chat_id()):
+def notify_new_case(case, to=None):
+    """to=None: the owner's chat (bot with buttons, handled by worker.py).
+    to=<chat id>: a chat linked on the website – no worker there, so files are sent directly instead of buttons."""
+    if not tg.enabled():
         return
-    buttons = [[("✅ Done", f"done:{case['id']}"), ("📝 Reply draft", f"draft:{case['id']}")],
-               [("📅 Calendar file", f"ics:{case['id']}")]]
-    tg.send_message("📬 <b>New official letter</b>\n\n" + case_summary_html(case), buttons=buttons)
+    if to is None:
+        if not tg.chat_id():
+            return
+        buttons = [[("✅ Done", f"done:{case['id']}"), ("📝 Reply draft", f"draft:{case['id']}")],
+                   [("📅 Calendar file", f"ics:{case['id']}")]]
+        tg.send_message("📬 <b>New official letter</b>\n\n" + case_summary_html(case), buttons=buttons)
+    else:
+        tg.send_message("📬 <b>New official letter</b>\n\n" + case_summary_html(case), to=to)
+        if case.get("ics_path"):
+            tg.send_document(case["ics_path"], caption="📅 Tap to add the deadline to your calendar", to=to)
+        if case["analysis"].get("reply_draft_de"):
+            send_reply_draft(case, to=to)
     for form in case.get("filled_forms", []):
-        tg.send_document(form["path"], caption=f"📝 Pre-filled form ({form['fields_filled']} fields) – please check before submitting")
+        tg.send_document(form["path"], caption=f"📝 Pre-filled form ({form['fields_filled']} fields) – please check before submitting", to=to)
 
 
-def send_reply_draft(case):
+def send_reply_draft(case, to=None):
     a = case["analysis"]
     if not a.get("reply_draft_de"):
-        tg.send_message("No reply needed for this letter.")
+        tg.send_message("No reply needed for this letter.", to=to)
         return
     text = (f"<b>Reply draft (German)</b>\nTo: {tg.esc(a.get('reply_to') or '—')}\n"
             f"Subject: {tg.esc(a.get('reply_subject_de'))}\n\n<pre>{tg.esc(a['reply_draft_de'])}</pre>")
-    tg.send_message(text)
+    tg.send_message(text, to=to)
+
+
+def deadlines_overview_html(cases):
+    open_cases = sorted([c for c in cases if c.get("status") == "open"],
+                        key=lambda c: c["analysis"].get("deadline") or "9999")
+    if not open_cases:
+        return "🎉 No open letters."
+    lines = ["⏰ <b>Your open letters</b>"]
+    for c in open_cases:
+        a = c["analysis"]
+        left = actions.days_left(a.get("deadline", ""))
+        when = (f"{left} days left" if left is not None and left > 0 else "TODAY" if left == 0
+                else "OVERDUE" if left is not None else "no deadline")
+        missing = sum(1 for i in c.get("vault_check", {}).get("items", []) if i["status"] != "ok")
+        extra = f" · {missing} document(s) missing" if missing else ""
+        lines.append(f"{URGENCY_ICON.get(a.get('urgency'), '⚪')} #{c['number']} {tg.esc(a.get('title'))} – <b>{when}</b>{extra}")
+    return "\n".join(lines)

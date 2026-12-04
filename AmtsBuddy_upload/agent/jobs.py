@@ -4,7 +4,8 @@ from .storage import get_case, get_cases, get_profile, get_state, save_case, sav
 
 
 # ------------------------------------------------------------------ Gmail
-def check_gmail(log=print, address=None, password=None, language=None, notify=True, days=None, recheck=False):
+def check_gmail(log=print, address=None, password=None, language=None, notify=True, days=None, recheck=False,
+                notify_to=None):
     """Look for new official letters in Gmail and process them. Returns number of new cases.
     address/password: a Gmail login typed in on the website (otherwise the .env one is used)."""
     own = (address or config.GMAIL_ADDRESS).strip().lower()
@@ -27,7 +28,7 @@ def check_gmail(log=print, address=None, password=None, language=None, notify=Tr
         try:
             case = pipeline.process_letter(mail["attachments"], text=text, source_type="gmail",
                                            source_detail=mail["subject"], force=forced, log=log,
-                                           language=language, notify=notify, owner=own)
+                                           language=language, notify=notify, owner=own, notify_to=notify_to)
             if case:
                 new_cases += 1
         except Exception as e:
