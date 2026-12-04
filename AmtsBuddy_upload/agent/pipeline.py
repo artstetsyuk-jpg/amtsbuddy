@@ -36,7 +36,7 @@ def process_letter(files, text="", source_type="upload", source_detail="", force
         if block:
             blocks.append(block)
     if text:
-        blocks.append({"type": "text", "text": "EMAIL / TEXT CONTENT:\n" + text[:30000]})
+        blocks.append({"kind": "text", "text": "EMAIL / TEXT CONTENT:\n" + text[:30000]})
     if not blocks:
         raise ValueError("Nothing readable: upload a PDF, a photo or paste the text.")
 
