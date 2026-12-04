@@ -1,4 +1,6 @@
 """Background jobs: Gmail check, deadline reminders, Telegram bot handling."""
+import time
+
 from . import actions, config, gmail_client, llm, pipeline, telegram_client as tg
 from .storage import get_case, get_cases, get_profile, get_state, save_case, save_state
 
@@ -16,23 +18,39 @@ def check_gmail(log=print, address=None, password=None, language=None, notify=Tr
                                                  password=password, days=days, log=log)
     if not emails:
         log("No new emails to look at (already checked ones are skipped).")
-    new_cases = 0
-    for mail in emails:
-        if mail["message_id"] not in processed:
-            processed.append(mail["message_id"])
+    new_cases = skipped = failed = irrelevant = 0
+    failures_in_row = 0
+    for i, mail in enumerate(emails):
         if not mail["relevant"]:
+            irrelevant += 1
+            if mail["message_id"] not in processed:
+                processed.append(mail["message_id"])
             continue
-        log(f"📧 {mail['subject']} ({mail['reason']})")
+        log(f"📧 ({i + 1}/{len(emails)}) {mail['subject']}")
         forced = mail["reason"] in ("tagged", "forwarded by you")
         text = f"From: {mail['from']}\nDate: {mail['date']}\nSubject: {mail['subject']}\n\n{mail['body']}"
         try:
             case = pipeline.process_letter(mail["attachments"], text=text, source_type="gmail",
                                            source_detail=mail["subject"], force=forced, log=log,
                                            language=language, notify=notify, owner=own, notify_to=notify_to)
+            failures_in_row = 0
             if case:
                 new_cases += 1
+            else:
+                skipped += 1
+            # only remember emails that were really read (success or deliberately skipped)
+            if mail["message_id"] not in processed:
+                processed.append(mail["message_id"])
         except Exception as e:
-            log(f"Failed: {e}")
+            failed += 1
+            failures_in_row += 1
+            log(f"⚠️ Could not read this one (will retry next time): {str(e)[:200]}")
+            if failures_in_row >= 3:
+                log("⏸️ The AI is busy or the free limit is reached – stopping for now. Try again in a few minutes.")
+                break
+        time.sleep(4)  # stay under the free Gemini rate limit (~15 requests/minute)
+    log(f"Summary: {new_cases} new letter(s) · {skipped} skipped (not an official letter that needs action) · "
+        f"{failed} failed (will retry)")
     state = get_state()  # re-read: the Telegram part may have changed it meanwhile
     state[key] = processed[-3000:]
     save_state(state)
