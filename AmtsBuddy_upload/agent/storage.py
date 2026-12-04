@@ -5,6 +5,8 @@ write goes to a temp file first and is then swapped in (no half-written JSON).
 """
 import json
 import os
+import re
+import threading
 import uuid
 from datetime import datetime
 
@@ -46,28 +48,56 @@ def _save(path, data):
     os.replace(tmp, path)
 
 
+# ---------- owner (who is using the app right now) ----------
+# The website sets this at the start of every page run. "" = the single-user laptop setup.
+_local = threading.local()
+
+
+def set_owner(owner):
+    _local.owner = owner or ""
+
+
+def current_owner():
+    return getattr(_local, "owner", "")
+
+
+def _profile_file():
+    owner = current_owner()
+    if not owner:
+        return PROFILE_FILE
+    safe = re.sub(r"[^a-zA-Z0-9._-]+", "_", owner)[:80]
+    folder = DATA_DIR / "profiles"
+    folder.mkdir(exist_ok=True)
+    return folder / f"{safe}.json"
+
+
 # ---------- profile ----------
 def get_profile():
     profile = dict(DEFAULT_PROFILE)
-    profile.update(_load(PROFILE_FILE, {}))
+    profile.update(_load(_profile_file(), {}))
     return profile
 
 
 def save_profile(profile):
-    _save(PROFILE_FILE, profile)
+    _save(_profile_file(), profile)
 
 
 # ---------- vault ----------
-def get_vault():
+def _all_vault():
     return _load(VAULT_FILE, [])
 
 
+def get_vault():
+    owner = current_owner()
+    return [d for d in _all_vault() if d.get("owner", "") == owner]
+
+
 def add_vault_doc(doc_type, title, filename, valid_until=""):
-    vault = get_vault()
+    vault = _all_vault()
     doc = {
         "id": uuid.uuid4().hex[:8], "type": doc_type, "title": title,
         "filename": filename, "valid_until": valid_until,
-        "uploaded_at": now().isoformat(timespec="seconds"),
+        "uploaded_at": now().isoformat(timespec="seconds"), "owner": current_owner(),
     }
     vault.append(doc)
     _save(VAULT_FILE, vault)
@@ -75,7 +105,8 @@ def add_vault_doc(doc_type, title, filename, valid_until=""):
 
 
 def delete_vault_doc(doc_id):
-    _save(VAULT_FILE, [d for d in get_vault() if d["id"] != doc_id])
+    owner = current_owner()
+    _save(VAULT_FILE, [d for d in _all_vault() if not (d["id"] == doc_id and d.get("owner", "") == owner)])
 
 
 # ---------- cases ----------
