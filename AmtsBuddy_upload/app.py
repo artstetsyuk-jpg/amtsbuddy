@@ -5,7 +5,7 @@ import streamlit as st
 
 from agent import actions, config, gmail_client, jobs, llm, pipeline, telegram_client as tg
 from agent.storage import (add_vault_doc, delete_case, delete_vault_doc, get_case, get_cases,
-                           get_profile, get_vault, now, save_case, save_profile)
+                           get_profile, get_vault, now, save_case, save_profile, set_owner)
 
 st.set_page_config(page_title="AmtsBuddy", page_icon="📬", layout="wide")
 
@@ -81,6 +81,9 @@ if config.APP_PASSWORD and not st.session_state.get("logged_in"):
             else:
                 st.error("Wrong password.")
     st.stop()
+
+# Every visitor gets their own profile, vault and letters (online). On the laptop owner_key() is "".
+set_owner(owner_key())
 
 
 def deadline_text(a):
@@ -370,7 +373,9 @@ def page_new():
 def page_vault():
     st.title("🗂️ My vault")
     st.caption("Saved once, used for every letter: to check which documents you already have and to fill forms. "
-               "Stored only on this computer in the data/ folder.")
+               + ("Only you see your vault (linked to your Gmail, or to this browser tab if Gmail isn't connected). "
+                  "The free hosting forgets everything when the app restarts – use fake data."
+                  if config.APP_PASSWORD else "Stored only on this computer in the data/ folder."))
     profile = get_profile()
     with st.form("profile"):
         st.subheader("Personal data")
