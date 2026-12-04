@@ -51,9 +51,20 @@ def tg_ok():
     return bool(tg.chat_id()) and not config.APP_PASSWORD  # owner's chat only on the private laptop version
 
 
-def my_cases(cases):
+def owner_key():
+    """Who owns letters created in this browser tab: the connected Gmail, else a random visitor id."""
     if gmail_is_own_session():
-        me = st.session_state["gmail_addr"].lower()
+        return st.session_state["gmail_addr"].lower()
+    if config.APP_PASSWORD:
+        import secrets as _s
+        return st.session_state.setdefault("visitor_id", "visitor-" + _s.token_hex(6))
+    return ""
+
+
+def my_cases(cases):
+    """Online (password set): everyone only sees their own letters. Laptop: everything."""
+    if config.APP_PASSWORD or gmail_is_own_session():
+        me = owner_key()
         return [c for c in cases if c.get("owner") == me]
     return cases
 
@@ -192,11 +203,11 @@ def render_case(case, expanded_tools=True):
                            file_name=f"antwort_{case['number']}.txt", key=f"dl_{cid}")
 
     with t2:
-        for form in case.get("filled_forms", []):
+        for fi, form in enumerate(case.get("filled_forms", [])):
             p = Path(form["path"])
             if p.exists():
                 st.download_button(f"⬇️ {p.name} ({form['fields_filled']}/{form['fields_total']} fields filled)",
-                                   p.read_bytes(), file_name=p.name, key=f"ff_{cid}_{p.name}")
+                                   p.read_bytes(), file_name=p.name, key=f"ff_{cid}_{fi}_{p.name}")
         st.caption("Upload the official (fillable) PDF form – the agent fills it with your vault profile. "
                    "Always check it before you submit!")
         blank = st.file_uploader("Fillable PDF form", type=["pdf"], key=f"form_{cid}")
@@ -247,17 +258,17 @@ def render_case(case, expanded_tools=True):
             st.session_state.pop("last_case", None)
             st.rerun()
         st.caption("Original files:")
-        for f in case.get("files", []):
+        for fi, f in enumerate(case.get("files", [])):
             p = Path(f)
             if p.exists():
-                st.download_button(p.name, p.read_bytes(), file_name=p.name, key=f"orig_{cid}_{p.name}")
+                st.download_button(p.name, p.read_bytes(), file_name=p.name, key=f"orig_{cid}_{fi}")
 
 
 # ======================================================================= pages
 def page_inbox():
     st.title("📬 AmtsBuddy")
     st.caption("Your agent for official letters in Austria – MA 35, Finanzamt, ÖGK, Meldeamt, uni, fines, landlords…")
-    cases = get_cases()
+    cases = my_cases(get_cases())
     open_cases = [c for c in cases if c.get("status") == "open"]
     week = [c for c in open_cases if (actions.days_left(c["analysis"].get("deadline", "")) or 999) <= 7]
     m1, m2, m3, m4 = st.columns(4)
@@ -297,10 +308,6 @@ def page_inbox():
     t1, t2 = st.columns(2)
     show_done = t1.toggle("Show done letters", value=False)
     shown = cases if show_done else open_cases
-    if gmail_is_own_session():
-        if t2.toggle("Only my letters", value=True):
-            me = st.session_state["gmail_addr"].lower()
-            shown = [c for c in shown if c.get("owner") == me]
     shown = sorted(shown, key=lambda c: (c.get("status") != "open", c["analysis"].get("deadline") or "9999"))
     if not shown:
         st.info("No letters yet. Go to **➕ New letter**, send a photo to your Telegram bot, "
@@ -331,7 +338,7 @@ def page_new():
                 case = pipeline.process_letter(file_list, text=text, source_type="upload", source_detail="website",
                                                force=True, language=lang, log=st.write,
                                                notify=tg_ok(), notify_to=tg_session_chat(),
-                                               owner=st.session_state.get("gmail_addr", "").lower())
+                                               owner=owner_key())
                 st.session_state["last_case"] = case["id"]
                 status.update(label="Done!", state="complete", expanded=False)
             except Exception as e:
@@ -541,7 +548,7 @@ with st.sidebar:
     st.markdown("## 📬 AmtsBuddy")
     page = st.radio("Navigate", list(PAGES), label_visibility="collapsed")
     st.markdown("---")
-    open_n = sum(1 for c in get_cases() if c.get("status") == "open")
+    open_n = sum(1 for c in my_cases(get_cases()) if c.get("status") == "open")
     st.caption(f"{open_n} open letter(s)")
     st.caption("Not legal advice – for court or legal matters ask ÖH Beratung or Arbeiterkammer.")
     if config.APP_PASSWORD:
