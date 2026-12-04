@@ -45,7 +45,7 @@ def process_letter(files, text="", source_type="upload", source_detail="", force
     analysis = llm.analyze_letter(blocks, language, profile, now().date().isoformat(), note)
 
     if not force and not analysis.get("is_official_letter", True):
-        log("↩️ Not an official letter – skipped.")
+        log(f"↩️ Skipped – the AI says this is not an official letter that needs action ({analysis.get('authority') or 'unknown sender'}).")
         return None
 
     case = {

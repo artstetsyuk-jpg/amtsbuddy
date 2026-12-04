@@ -37,7 +37,7 @@ VAULT_TYPES = {
 }
 
 ANALYSIS_SCHEMA = """{
-  "is_official_letter": true,            // false if this is not a letter/email from an authority, university, insurer, landlord, bank or similar institution that needs action or understanding
+  "is_official_letter": true,            // false if this is not a letter/email from an authority, university, student union (ÖH), insurer, landlord, bank or similar institution that needs action or understanding
   "authority": "",                       // e.g. "Stadt Wien – MA 35", "Finanzamt Österreich", "ÖGK", "Universität Wien", "ORF-Beitrags Service", "Hausverwaltung XY"
   "category": "",                        // one of: residence_permit, registration, tax, social_insurance, health, university, fine_penalty, payment_request, broadcasting_fee, housing, employment, bank, court, other
   "title": "",                           // short title in the TARGET language, max 8 words

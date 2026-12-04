@@ -4,17 +4,21 @@ from .storage import get_case, get_cases, get_profile, get_state, save_case, sav
 
 
 # ------------------------------------------------------------------ Gmail
-def check_gmail(log=print, address=None, password=None, language=None, notify=True):
+def check_gmail(log=print, address=None, password=None, language=None, notify=True, days=None, recheck=False):
     """Look for new official letters in Gmail and process them. Returns number of new cases.
     address/password: a Gmail login typed in on the website (otherwise the .env one is used)."""
     own = (address or config.GMAIL_ADDRESS).strip().lower()
     key = "processed_message_ids" if own == config.GMAIL_ADDRESS.lower() else f"processed::{own}"
     state = get_state()
     processed = state.get(key, [])
-    emails = gmail_client.fetch_candidate_emails(set(processed), address=address, password=password)
+    emails = gmail_client.fetch_candidate_emails(set() if recheck else set(processed), address=address,
+                                                 password=password, days=days, log=log)
+    if not emails:
+        log("No new emails to look at (already checked ones are skipped).")
     new_cases = 0
     for mail in emails:
-        processed.append(mail["message_id"])
+        if mail["message_id"] not in processed:
+            processed.append(mail["message_id"])
         if not mail["relevant"]:
             continue
         log(f"📧 {mail['subject']} ({mail['reason']})")

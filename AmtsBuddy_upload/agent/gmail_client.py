@@ -18,7 +18,7 @@ from .storage import now
 OFFICIAL_DOMAINS = [
     "gv.at", "oegk.at", "sozialversicherung.at", "svs.at", "bva.at", "orf-beitrag.at", "gis.at",
     "ams.at", "univie.ac.at", "tuwien.ac.at", "wu.ac.at", "meduniwien.ac.at", "boku.ac.at",
-    "oeh.ac.at", "wienenergie.at", "wienerwohnen.at", "post.at", "brz.gv.at", "usp.gv.at",
+    "oeh.ac.at", "oeh.at", "htu.at", "oehboku.at", "oeh-wu.at", "oehunivie.at", "wienenergie.at", "wienerwohnen.at", "post.at", "brz.gv.at", "usp.gv.at",
     "oesterreich.gv.at", "stuwo.at", "oead.at", "finanzonline.bmf.gv.at",
 ]
 KEYWORDS = [
@@ -118,17 +118,60 @@ def is_relevant(sender, subject, body, has_attachment, own_address=None):
     return False, ""
 
 
-def fetch_candidate_emails(processed_ids, max_emails=40, address=None, password=None):
-    """Return new relevant emails as dicts. Emails are NOT marked as read."""
+SEARCH_WORDS = [
+    "bescheid", "frist", "aufforderung", "mahnung", "zahlungserinnerung", "strafverfuegung",
+    "vorladung", "nachreichung", "aufenthaltstitel", "aufenthaltsbewilligung", "meldezettel",
+    "studienbeitrag", "vorschreibung", "beitragsvorschreibung", "finanzamt", "magistrat",
+    "einspruch", "exmatrikulation", "kuendigung", "MA35", "\"MA 35\"", "\"residence permit\"",
+]
+
+
+def _all_mail_folder(imap):
+    """Gmail's 'All Mail' folder (name depends on the account language)."""
+    typ, folders = imap.list()
+    for line in folders or []:
+        text = line.decode(errors="ignore")
+        if "\\All" in text:
+            return text.split(' "/" ')[-1].strip()
+    return "INBOX"
+
+
+def gmail_query(days, own_address):
+    froms = " OR ".join(f"from:{d}" for d in OFFICIAL_DOMAINS)
+    words = " OR ".join(SEARCH_WORDS)
+    own = f" OR (from:{own_address} has:attachment)" if own_address else ""
+    return f"newer_than:{int(days)}d -in:spam -in:trash ({froms} OR {words} OR subject:amt{own})"
+
+
+def fetch_candidate_emails(processed_ids, max_emails=30, address=None, password=None, days=None, log=None):
+    """Return new candidate emails as dicts. Emails are NOT marked as read.
+
+    Uses Gmail's own search (X-GM-RAW) over ALL mail (inbox + archive) for official senders and
+    letter keywords, so it doesn't matter how many other emails arrived.
+    """
+    days = days or config.GMAIL_LOOKBACK_DAYS
     own_address, _ = _creds(address, password)
     imap = _connect(address, password)
     try:
-        imap.select("INBOX", readonly=True)
-        since = (now() - timedelta(days=config.GMAIL_LOOKBACK_DAYS)).strftime("%d-%b-%Y")
-        typ, data = imap.uid("search", None, f'(SINCE "{since}")')
-        uids = data[0].split()[-max_emails:] if data and data[0] else []
+        folder = _all_mail_folder(imap)
+        imap.select(folder, readonly=True)
+        query = gmail_query(days, own_address)
+        try:
+            typ, data = imap.uid("search", None, "X-GM-RAW", '"' + query.replace('"', '\\"') + '"')
+            uids = data[0].split() if typ == "OK" and data and data[0] else []
+            gmail_search = True
+        except imaplib.IMAP4.error:
+            # fallback: plain date search, newest 200
+            since = (now() - timedelta(days=days)).strftime("%d-%b-%Y")
+            typ, data = imap.uid("search", None, f'(SINCE "{since}")')
+            uids = data[0].split()[-200:] if data and data[0] else []
+            gmail_search = False
+        if log:
+            log(f"🔎 Gmail search found {len(uids)} possible email(s) in the last {days} days.")
         results = []
         for uid in reversed(uids):
+            if len(results) >= max_emails:
+                break
             typ, msg_data = imap.uid("fetch", uid, "(BODY.PEEK[])")
             if typ != "OK" or not msg_data or not msg_data[0]:
                 continue
@@ -141,6 +184,8 @@ def fetch_candidate_emails(processed_ids, max_emails=40, address=None, password=
             body = _body_text(msg)
             attachments = _attachments(msg)
             ok, reason = is_relevant(sender, subject, body, bool(attachments), own_address)
+            if gmail_search and not ok:
+                ok, reason = True, "Gmail search match"
             results.append({
                 "message_id": message_id, "subject": subject, "from": sender,
                 "date": msg.get("Date", ""), "body": body, "attachments": attachments,

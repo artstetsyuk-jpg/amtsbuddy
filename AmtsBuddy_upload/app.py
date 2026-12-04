@@ -246,11 +246,16 @@ def page_inbox():
     m4.metric("Done", len(cases) - len(open_cases))
 
     c1, c2 = st.columns([1, 3])
+    with c2.popover("⚙️ Gmail check options"):
+        days = st.select_slider("Look back", options=[7, 14, 30, 60, 90, 180], value=30,
+                                format_func=lambda d: f"{d} days")
+        recheck = st.checkbox("Also re-check emails that were already looked at",
+                              help="Use this if a letter was skipped before. May create duplicates.")
     if c1.button("📧 Check Gmail now", disabled=gmail_login() is None, use_container_width=True):
         with st.status("Checking Gmail…", expanded=True) as status:
             try:
                 addr, pw = gmail_login()
-                n = jobs.check_gmail(log=st.write, address=addr, password=pw,
+                n = jobs.check_gmail(log=st.write, address=addr, password=pw, days=days, recheck=recheck,
                                      language=get_profile().get("language"), notify=not gmail_is_own_session())
                 status.update(label=f"Gmail checked – {n} new letter(s)", state="complete")
             except Exception as e:
