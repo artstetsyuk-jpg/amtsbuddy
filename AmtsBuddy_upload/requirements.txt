@@ -1,0 +1,8 @@
+anthropic>=0.40
+streamlit>=1.38
+pypdf>=4.0
+pillow>=10.0
+requests>=2.31
+python-dotenv>=1.0
+fpdf2>=2.7
+pypdfium2>=4.0
